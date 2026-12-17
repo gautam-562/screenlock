@@ -2,43 +2,28 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-// Background SOUND only: "yes daddy meme template || doja cat ||
-// copyright free meme" (6 seconds, looped)
+// Background sound only (never displayed anywhere in the app):
+// 6-second clip, looped for the 10-second playback.
 // https://www.youtube.com/watch?v=YBK3d1cfP-A
 const SOUND_VIDEO_ID = "YBK3d1cfP-A";
 
-// Main VIDEO (always muted — only the sound above is heard).
-const VISUALS = [
-  {
-    id: "AtrgzNZhnQQ",
-    label: "🕵️ CID / ACP funny",
-    title: "Cid funny memes | CID comedy scene",
-    url: "https://www.youtube.com/shorts/AtrgzNZhnQQ",
-  },
-  {
-    id: "SQJStNE8Be8",
-    label: "🕺 Michael Jackson dance",
-    title: "Michael Jackson Can Dance To Any Song #2 Compilation",
-    url: "https://www.youtube.com/watch?v=SQJStNE8Be8",
-  },
-  {
-    id: "5qrfeqsW7gY",
-    label: "🐱 Cat Boss dance",
-    title: "CAT BOSS — THE MEOW-MEOW DANCE!",
-    url: "https://www.youtube.com/watch?v=5qrfeqsW7gY",
-  },
+// Videos shown in the gallery. The clicked video plays fullscreen
+// muted; only the background sound above is heard.
+const VIDEOS = [
+  { id: "AtrgzNZhnQQ", title: "CID Funny Memes 🤣 ACP, Daya & Abhijeet" },
+  { id: "SQJStNE8Be8", title: "Michael Jackson Dance Compilation 🕺" },
+  { id: "5qrfeqsW7gY", title: "Cat Boss — The Meow-Meow Dance 🐱" },
+  { id: "NjcpKa3iDbA", title: "CID Cartoon Episode 2 — Funny Spoof" },
+  { id: "zfvHAxtErWk", title: "Cute Funny Cat Dance Video 🤣" },
+  { id: "DRsmU0W-uF4", title: "3 AI Cats Hook Step Dance 😎" },
 ];
 
-const LOCK_SECONDS = 20;
+const PLAY_SECONDS = 10; // one fixed option only
 const HOLD_TO_STOP_MS = 3000;
 
 export default function Page() {
-  const [phase, setPhase] = useState("ready"); // ready | running | done
-  const [totalSeconds, setTotalSeconds] = useState(60);
-  const [elapsed, setElapsed] = useState(0);
-  const [holdProgress, setHoldProgress] = useState(0);
+  const [phase, setPhase] = useState("ready"); // ready | running
   const [soundReady, setSoundReady] = useState(false);
-  const [visualIndex, setVisualIndex] = useState(0);
   const [error, setError] = useState("");
 
   const containerRef = useRef(null);
@@ -46,17 +31,11 @@ export default function Page() {
   const visualPlayerRef = useRef(null);
   const visualIndexRef = useRef(0);
   const visualFailuresRef = useRef(0);
-  const startedAtRef = useRef(0);
-  const totalRef = useRef(60);
   const runningRef = useRef(false);
   const wakeLockRef = useRef(null);
+  const stopTimerRef = useRef(null);
   const holdTimerRef = useRef(null);
   const holdStartedRef = useRef(0);
-
-  const locked = phase === "running" && elapsed < LOCK_SECONDS;
-  const lockLeft = Math.max(0, Math.ceil(LOCK_SECONDS - elapsed));
-  const totalLeft = Math.max(0, Math.ceil(totalSeconds - elapsed));
-  const visual = VISUALS[visualIndex];
 
   const releaseWakeLock = useCallback(async () => {
     try {
@@ -67,53 +46,45 @@ export default function Page() {
     wakeLockRef.current = null;
   }, []);
 
-  const stop = useCallback(
-    async (nextPhase = "done") => {
-      runningRef.current = false;
-      for (const player of [soundPlayerRef.current, visualPlayerRef.current]) {
-        try {
-          player?.stopVideo();
-        } catch {
-          // Player may already be gone.
-        }
+  const stop = useCallback(async () => {
+    runningRef.current = false;
+    window.clearTimeout(stopTimerRef.current);
+    for (const player of [soundPlayerRef.current, visualPlayerRef.current]) {
+      try {
+        player?.stopVideo();
+      } catch {
+        // Player may already be gone.
       }
-      if (typeof navigator !== "undefined" && navigator.vibrate) {
-        navigator.vibrate(0);
+    }
+    if (typeof navigator !== "undefined" && navigator.vibrate) {
+      navigator.vibrate(0);
+    }
+    await releaseWakeLock();
+    if (document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // Fullscreen exit is best-effort.
       }
-      await releaseWakeLock();
-      if (document.fullscreenElement) {
-        try {
-          await document.exitFullscreen();
-        } catch {
-          // Fullscreen exit is best-effort.
-        }
-      }
-      setHoldProgress(0);
-      setPhase(nextPhase);
-    },
-    [releaseWakeLock]
-  );
+    }
+    setPhase("ready");
+  }, [releaseWakeLock]);
 
-  const playVisual = useCallback((index, { load = false } = {}) => {
+  const playVisual = useCallback((index) => {
     const player = visualPlayerRef.current;
-    if (!player?.playVideo) return;
-    const id = VISUALS[index].id;
+    if (!player?.loadVideoById) return;
     try {
-      if (load && player.loadVideoById) {
-        player.loadVideoById(id);
-      } else {
-        player.seekTo(0, true);
-      }
-      player.mute(); // main video is silent — only YES DADDY sound plays
+      player.loadVideoById(VIDEOS[index].id);
+      player.mute(); // clicked video is silent
       player.setVolume(0);
       player.playVideo();
     } catch {
-      // Visual is best-effort; the sound is the main event.
+      // Visual is best-effort.
     }
   }, []);
 
   // Load the YouTube IFrame API and build both players once:
-  // one muted fullscreen video + one small sound-only player.
+  // one muted fullscreen video + one hidden sound-only player.
   useEffect(() => {
     let cancelled = false;
 
@@ -122,7 +93,7 @@ export default function Page() {
 
       if (!visualPlayerRef.current) {
         visualPlayerRef.current = new window.YT.Player("yt-visual", {
-          videoId: VISUALS[visualIndexRef.current].id,
+          videoId: VIDEOS[0].id,
           playerVars: {
             autoplay: 0,
             controls: 0,
@@ -133,7 +104,7 @@ export default function Page() {
             playsinline: 1,
             mute: 1,
             loop: 1,
-            playlist: VISUALS[visualIndexRef.current].id,
+            playlist: VIDEOS[0].id,
           },
           events: {
             onReady: (event) => {
@@ -151,15 +122,12 @@ export default function Page() {
               }
             },
             onError: () => {
-              // If this video cannot be embedded, quietly try the next one.
+              // If this video cannot be embedded, quietly try the next.
               visualFailuresRef.current += 1;
-              if (visualFailuresRef.current < VISUALS.length) {
-                const next =
-                  (visualIndexRef.current + 1) % VISUALS.length;
+              if (runningRef.current && visualFailuresRef.current < VIDEOS.length) {
+                const next = (visualIndexRef.current + 1) % VIDEOS.length;
                 visualIndexRef.current = next;
-                setVisualIndex(next);
-                if (runningRef.current) playVisual(next, { load: true });
-                else visualPlayerRef.current?.cueVideoById?.(VISUALS[next].id);
+                playVisual(next);
               }
             },
           },
@@ -187,7 +155,6 @@ export default function Page() {
               setSoundReady(true);
             },
             onStateChange: (event) => {
-              // Loop the 6-second sound until the chosen total time is up.
               if (
                 event.data === window.YT.PlayerState.ENDED &&
                 runningRef.current
@@ -199,9 +166,7 @@ export default function Page() {
               }
             },
             onError: () => {
-              setError(
-                "The sound clip could not load here. Check the internet connection and try again."
-              );
+              setError("Videos could not load. Check your internet and refresh.");
             },
           },
         });
@@ -228,25 +193,11 @@ export default function Page() {
     };
   }, [playVisual]);
 
-  // Countdown / auto-stop timer.
+  // While playing, swallow keys and the context menu inside the page.
+  // Escape is left alone: the browser/OS always keeps it, along with
+  // the home, power and hardware volume buttons.
   useEffect(() => {
     if (phase !== "running") return undefined;
-    const id = window.setInterval(() => {
-      const seconds = (Date.now() - startedAtRef.current) / 1000;
-      setElapsed(seconds);
-      if (seconds >= totalRef.current) {
-        window.clearInterval(id);
-        stop("done");
-      }
-    }, 100);
-    return () => window.clearInterval(id);
-  }, [phase, stop]);
-
-  // While locked, swallow keys and the context menu inside the page.
-  // Escape is deliberately left alone: the browser/OS always keeps it,
-  // along with the home, power and hardware volume buttons.
-  useEffect(() => {
-    if (!locked) return undefined;
     const onKeyDown = (event) => {
       if (event.key !== "Escape") event.preventDefault();
     };
@@ -257,45 +208,30 @@ export default function Page() {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("contextmenu", onContextMenu, true);
     };
-  }, [locked]);
+  }, [phase]);
 
-  // Leaving fullscreen (Esc / swipe) is treated as "stop".
+  // Leaving fullscreen (Esc / swipe) stops everything.
   useEffect(() => {
     const onFullscreenChange = () => {
-      if (!document.fullscreenElement && runningRef.current) {
-        stop("done");
-      }
+      if (!document.fullscreenElement && runningRef.current) stop();
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
     return () =>
       document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, [stop]);
 
-  function chooseVisual(index) {
-    visualIndexRef.current = index;
-    visualFailuresRef.current = 0;
-    setVisualIndex(index);
-    try {
-      visualPlayerRef.current?.cueVideoById?.(VISUALS[index].id);
-      visualPlayerRef.current?.mute?.();
-    } catch {
-      // Player may not be ready yet; start() loads the choice anyway.
-    }
-  }
-
-  async function start(seconds) {
+  // Clicking a video plays it directly — no other page in between.
+  async function play(index) {
     setError("");
-    totalRef.current = seconds;
-    setTotalSeconds(seconds);
-    setElapsed(0);
-
     const sound = soundPlayerRef.current;
     if (!sound?.playVideo) {
-      setError("The sound is still loading. Wait a second and tap again.");
+      setError("Videos are still loading. Wait a second and tap again.");
       return;
     }
 
-    // Browsers require this tap before loud audio + fullscreen are allowed.
+    visualIndexRef.current = index;
+    visualFailuresRef.current = 0;
+
     try {
       await containerRef.current?.requestFullscreen?.({
         navigationUI: "hide",
@@ -304,8 +240,8 @@ export default function Page() {
       try {
         await containerRef.current?.requestFullscreen?.();
       } catch {
-        // Some mobile browsers (notably iPhone Safari) have no element
-        // fullscreen; the page still fills the screen and plays.
+        // Some mobile browsers have no element fullscreen; the video
+        // still fills the screen and plays.
       }
     }
 
@@ -316,192 +252,112 @@ export default function Page() {
     }
 
     runningRef.current = true;
-    startedAtRef.current = Date.now();
     setPhase("running");
 
-    // Main video: picture only, fully muted.
-    playVisual(visualIndexRef.current, { load: true });
+    playVisual(index);
 
-    // Background sound: YES DADDY only, full player volume, looped.
     sound.seekTo(0, true);
-    sound.setVolume(100); // system volume still applies
+    sound.setVolume(100); // full player volume; system volume still applies
     sound.unMute();
     sound.playVideo();
 
-    if (navigator.vibrate) {
-      navigator.vibrate([200, 100, 200, 100, 400]);
-    }
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 400]);
+
+    // Fixed 10 seconds, then back to the video list.
+    window.clearTimeout(stopTimerRef.current);
+    stopTimerRef.current = window.setTimeout(stop, PLAY_SECONDS * 1000);
   }
 
+  // Invisible emergency stop: press and hold the bottom-right corner.
   function beginHoldToStop(event) {
     event.preventDefault();
     event.stopPropagation();
     holdStartedRef.current = Date.now();
     window.clearInterval(holdTimerRef.current);
     holdTimerRef.current = window.setInterval(() => {
-      const progress = (Date.now() - holdStartedRef.current) / HOLD_TO_STOP_MS;
-      setHoldProgress(Math.min(1, progress));
-      if (progress >= 1) {
+      if (Date.now() - holdStartedRef.current >= HOLD_TO_STOP_MS) {
         window.clearInterval(holdTimerRef.current);
-        stop("done");
+        stop();
       }
     }, 50);
   }
 
   function cancelHoldToStop() {
     window.clearInterval(holdTimerRef.current);
-    setHoldProgress(0);
   }
 
   return (
     <main
       ref={containerRef}
       className={`stage ${phase === "running" ? "is-running" : ""}`}
-      onContextMenu={locked ? (e) => e.preventDefault() : undefined}
+      onContextMenu={
+        phase === "running" ? (e) => e.preventDefault() : undefined
+      }
     >
-      {/* Main video (muted) fills the whole screen. */}
+      {/* Clicked video (muted) fills the whole screen. */}
       <div className="video-wrap" aria-hidden={phase !== "running"}>
         <div id="yt-visual" />
       </div>
 
-      {/* Sound-only player: hidden, never shown on the video. */}
+      {/* Sound-only player: hidden, never displayed. */}
       <div className="sound-wrap" aria-hidden="true">
         <div id="yt-sound" />
       </div>
 
       {phase !== "running" && (
-        <section className="panel">
-          <p className="kicker">WARNING: VERY LOUD</p>
-          <h1>
-            YES
-            <span>DADDY!</span>
-          </h1>
-          <p className="lede">
-            A good video plays fullscreen with <strong>no sound</strong> —
-            in the background only the <strong>YES DADDY</strong> sound
-            loops at full volume. Buttons inside this page are blocked for
-            the first <strong>20 seconds</strong>.
-          </p>
+        <section className="gallery">
+          <header className="gallery-header">
+            <h1>🎬 Funny Videos</h1>
+            <p>Tap a video to watch</p>
+          </header>
 
-          <p className="picker-label">Choose the video:</p>
-          <div className="visual-picker">
-            {VISUALS.map((item, index) => (
+          <div className="grid">
+            {VIDEOS.map((video, index) => (
               <button
-                key={item.id}
+                key={video.id}
                 type="button"
-                className={`visual-btn ${
-                  index === visualIndex ? "selected" : ""
-                }`}
-                onClick={() => chooseVisual(index)}
+                className="card"
+                disabled={!soundReady}
+                onClick={() => play(index)}
               >
-                {item.label}
+                <span className="thumb">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={`https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`}
+                    alt=""
+                    loading="lazy"
+                  />
+                  <span className="play-badge">▶</span>
+                </span>
+                <span className="card-title">{video.title}</span>
               </button>
             ))}
           </div>
 
-          <div className="choices">
-            <button
-              type="button"
-              className="start-btn"
-              disabled={!soundReady}
-              onClick={() => start(20)}
-            >
-              {soundReady ? "▶ 20 SECONDS" : "LOADING SOUND…"}
-              <small>locked the whole time</small>
-            </button>
-            <button
-              type="button"
-              className="start-btn alt"
-              disabled={!soundReady}
-              onClick={() => start(60)}
-            >
-              {soundReady ? "▶ 1 MINUTE" : "LOADING SOUND…"}
-              <small>sound loops 10 times · locked first 20s</small>
-            </button>
-          </div>
-
-          {error && <p className="error">{error}</p>}
-
-          <p className="fineprint">
-            Turn your device volume up first — a web page cannot change your
-            phone or laptop system volume, and it cannot disable the home,
-            power or volume buttons. One tap is required to start because
-            browsers block loud autoplay. Emergency stop while locked: hold
-            the corner button for 3 seconds, or press Esc.
-          </p>
-          <p className="source">
-            Video:{" "}
-            <a href={visual.url} target="_blank" rel="noreferrer">
-              {visual.title}
-            </a>{" "}
-            (muted) · Sound:{" "}
-            <a
-              href="https://www.youtube.com/watch?v=YBK3d1cfP-A"
-              target="_blank"
-              rel="noreferrer"
-            >
-              yes daddy meme template
-            </a>
-          </p>
+          {!soundReady && !error && <p className="status">Loading videos…</p>}
+          {error && <p className="status error">{error}</p>}
         </section>
       )}
 
       {phase === "running" && (
         <>
-          {/* This overlay swallows every tap/click inside the page. */}
+          {/* Transparent overlay: blocks every tap inside the page,
+              displays nothing on the video. */}
           <div
             className="lock-overlay"
             onClick={(e) => e.preventDefault()}
             onTouchStart={(e) => e.preventDefault()}
-          >
-            {locked ? (
-              <>
-                <div className="count">{lockLeft}</div>
-                <p className="lock-note">
-                  🔒 Buttons locked · {totalLeft}s of sound left
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="count small">{totalLeft}</div>
-                <p className="lock-note">Unlocked — still screaming…</p>
-                <button
-                  type="button"
-                  className="stop-btn"
-                  onTouchStart={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    stop("done");
-                  }}
-                >
-                  STOP
-                </button>
-              </>
-            )}
-          </div>
-
-          {locked && (
-            <button
-              type="button"
-              className="emergency"
-              aria-label="Emergency stop: press and hold for 3 seconds"
-              onPointerDown={beginHoldToStop}
-              onPointerUp={cancelHoldToStop}
-              onPointerLeave={cancelHoldToStop}
-              onPointerCancel={cancelHoldToStop}
-            >
-              <span
-                className="emergency-fill"
-                style={{ width: `${holdProgress * 100}%` }}
-              />
-              <span className="emergency-label">hold 3s to stop</span>
-            </button>
-          )}
+          />
+          <button
+            type="button"
+            className="emergency"
+            aria-label="Stop"
+            onPointerDown={beginHoldToStop}
+            onPointerUp={cancelHoldToStop}
+            onPointerLeave={cancelHoldToStop}
+            onPointerCancel={cancelHoldToStop}
+          />
         </>
-      )}
-
-      {phase === "done" && (
-        <div className="done-badge">Finished. Tap a time to go again.</div>
       )}
     </main>
   );
