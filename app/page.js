@@ -2,9 +2,33 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-// "yes daddy meme template || doja cat || copyright free meme" (6 seconds)
+// Background SOUND only: "yes daddy meme template || doja cat ||
+// copyright free meme" (6 seconds, looped)
 // https://www.youtube.com/watch?v=YBK3d1cfP-A
-const VIDEO_ID = "YBK3d1cfP-A";
+const SOUND_VIDEO_ID = "YBK3d1cfP-A";
+
+// Main VIDEO (always muted — only the sound above is heard).
+const VISUALS = [
+  {
+    id: "AtrgzNZhnQQ",
+    label: "🕵️ CID / ACP funny",
+    title: "Cid funny memes | CID comedy scene",
+    url: "https://www.youtube.com/shorts/AtrgzNZhnQQ",
+  },
+  {
+    id: "SQJStNE8Be8",
+    label: "🕺 Michael Jackson dance",
+    title: "Michael Jackson Can Dance To Any Song #2 Compilation",
+    url: "https://www.youtube.com/watch?v=SQJStNE8Be8",
+  },
+  {
+    id: "5qrfeqsW7gY",
+    label: "🐱 Cat Boss dance",
+    title: "CAT BOSS — THE MEOW-MEOW DANCE!",
+    url: "https://www.youtube.com/watch?v=5qrfeqsW7gY",
+  },
+];
+
 const LOCK_SECONDS = 20;
 const HOLD_TO_STOP_MS = 3000;
 
@@ -13,11 +37,15 @@ export default function Page() {
   const [totalSeconds, setTotalSeconds] = useState(60);
   const [elapsed, setElapsed] = useState(0);
   const [holdProgress, setHoldProgress] = useState(0);
-  const [playerReady, setPlayerReady] = useState(false);
+  const [soundReady, setSoundReady] = useState(false);
+  const [visualIndex, setVisualIndex] = useState(0);
   const [error, setError] = useState("");
 
   const containerRef = useRef(null);
-  const playerRef = useRef(null);
+  const soundPlayerRef = useRef(null);
+  const visualPlayerRef = useRef(null);
+  const visualIndexRef = useRef(0);
+  const visualFailuresRef = useRef(0);
   const startedAtRef = useRef(0);
   const totalRef = useRef(60);
   const runningRef = useRef(false);
@@ -28,6 +56,7 @@ export default function Page() {
   const locked = phase === "running" && elapsed < LOCK_SECONDS;
   const lockLeft = Math.max(0, Math.ceil(LOCK_SECONDS - elapsed));
   const totalLeft = Math.max(0, Math.ceil(totalSeconds - elapsed));
+  const visual = VISUALS[visualIndex];
 
   const releaseWakeLock = useCallback(async () => {
     try {
@@ -41,10 +70,12 @@ export default function Page() {
   const stop = useCallback(
     async (nextPhase = "done") => {
       runningRef.current = false;
-      try {
-        playerRef.current?.stopVideo();
-      } catch {
-        // Player may already be gone.
+      for (const player of [soundPlayerRef.current, visualPlayerRef.current]) {
+        try {
+          player?.stopVideo();
+        } catch {
+          // Player may already be gone.
+        }
       }
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         navigator.vibrate(0);
@@ -63,59 +94,127 @@ export default function Page() {
     [releaseWakeLock]
   );
 
-  // Load the YouTube IFrame API and build the player once.
+  const playVisual = useCallback((index, { load = false } = {}) => {
+    const player = visualPlayerRef.current;
+    if (!player?.playVideo) return;
+    const id = VISUALS[index].id;
+    try {
+      if (load && player.loadVideoById) {
+        player.loadVideoById(id);
+      } else {
+        player.seekTo(0, true);
+      }
+      player.mute(); // main video is silent — only YES DADDY sound plays
+      player.setVolume(0);
+      player.playVideo();
+    } catch {
+      // Visual is best-effort; the sound is the main event.
+    }
+  }, []);
+
+  // Load the YouTube IFrame API and build both players once:
+  // one muted fullscreen video + one small sound-only player.
   useEffect(() => {
     let cancelled = false;
 
-    function createPlayer() {
-      if (cancelled || playerRef.current || !window.YT?.Player) return;
-      playerRef.current = new window.YT.Player("yt-player", {
-        videoId: VIDEO_ID,
-        playerVars: {
-          autoplay: 0,
-          controls: 0,
-          disablekb: 1,
-          fs: 0,
-          modestbranding: 1,
-          rel: 0,
-          playsinline: 1,
-          loop: 1,
-          playlist: VIDEO_ID,
-        },
-        events: {
-          onReady: (event) => {
-            event.target.setVolume(100);
-            event.target.unMute();
-            setPlayerReady(true);
+    function createPlayers() {
+      if (cancelled || !window.YT?.Player) return;
+
+      if (!visualPlayerRef.current) {
+        visualPlayerRef.current = new window.YT.Player("yt-visual", {
+          videoId: VISUALS[visualIndexRef.current].id,
+          playerVars: {
+            autoplay: 0,
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
+            modestbranding: 1,
+            rel: 0,
+            playsinline: 1,
+            mute: 1,
+            loop: 1,
+            playlist: VISUALS[visualIndexRef.current].id,
           },
-          onStateChange: (event) => {
-            // Loop the 6-second clip until the chosen total time is up.
-            if (
-              event.data === window.YT.PlayerState.ENDED &&
-              runningRef.current
-            ) {
-              event.target.seekTo(0, true);
+          events: {
+            onReady: (event) => {
+              event.target.mute();
+              event.target.setVolume(0);
+            },
+            onStateChange: (event) => {
+              if (
+                event.data === window.YT.PlayerState.ENDED &&
+                runningRef.current
+              ) {
+                event.target.seekTo(0, true);
+                event.target.mute();
+                event.target.playVideo();
+              }
+            },
+            onError: () => {
+              // If this video cannot be embedded, quietly try the next one.
+              visualFailuresRef.current += 1;
+              if (visualFailuresRef.current < VISUALS.length) {
+                const next =
+                  (visualIndexRef.current + 1) % VISUALS.length;
+                visualIndexRef.current = next;
+                setVisualIndex(next);
+                if (runningRef.current) playVisual(next, { load: true });
+                else visualPlayerRef.current?.cueVideoById?.(VISUALS[next].id);
+              }
+            },
+          },
+        });
+      }
+
+      if (!soundPlayerRef.current) {
+        soundPlayerRef.current = new window.YT.Player("yt-sound", {
+          videoId: SOUND_VIDEO_ID,
+          playerVars: {
+            autoplay: 0,
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
+            modestbranding: 1,
+            rel: 0,
+            playsinline: 1,
+            loop: 1,
+            playlist: SOUND_VIDEO_ID,
+          },
+          events: {
+            onReady: (event) => {
               event.target.setVolume(100);
               event.target.unMute();
-              event.target.playVideo();
-            }
+              setSoundReady(true);
+            },
+            onStateChange: (event) => {
+              // Loop the 6-second sound until the chosen total time is up.
+              if (
+                event.data === window.YT.PlayerState.ENDED &&
+                runningRef.current
+              ) {
+                event.target.seekTo(0, true);
+                event.target.setVolume(100);
+                event.target.unMute();
+                event.target.playVideo();
+              }
+            },
+            onError: () => {
+              setError(
+                "The sound clip could not load here. Check the internet connection and try again."
+              );
+            },
           },
-          onError: () => {
-            setError(
-              "The YouTube clip could not load here. Check the internet connection and try again."
-            );
-          },
-        },
-      });
+        });
+      }
     }
 
     if (window.YT?.Player) {
-      createPlayer();
+      createPlayers();
     } else {
       const previous = window.onYouTubeIframeAPIReady;
       window.onYouTubeIframeAPIReady = () => {
         if (typeof previous === "function") previous();
-        createPlayer();
+        createPlayers();
       };
       if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
         const script = document.createElement("script");
@@ -127,7 +226,7 @@ export default function Page() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [playVisual]);
 
   // Countdown / auto-stop timer.
   useEffect(() => {
@@ -172,11 +271,29 @@ export default function Page() {
       document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, [stop]);
 
+  function chooseVisual(index) {
+    visualIndexRef.current = index;
+    visualFailuresRef.current = 0;
+    setVisualIndex(index);
+    try {
+      visualPlayerRef.current?.cueVideoById?.(VISUALS[index].id);
+      visualPlayerRef.current?.mute?.();
+    } catch {
+      // Player may not be ready yet; start() loads the choice anyway.
+    }
+  }
+
   async function start(seconds) {
     setError("");
     totalRef.current = seconds;
     setTotalSeconds(seconds);
     setElapsed(0);
+
+    const sound = soundPlayerRef.current;
+    if (!sound?.playVideo) {
+      setError("The sound is still loading. Wait a second and tap again.");
+      return;
+    }
 
     // Browsers require this tap before loud audio + fullscreen are allowed.
     try {
@@ -198,20 +315,18 @@ export default function Page() {
       wakeLockRef.current = null;
     }
 
-    const player = playerRef.current;
-    if (!player?.playVideo) {
-      setError("The clip is still loading. Wait a second and tap again.");
-      return;
-    }
-
     runningRef.current = true;
     startedAtRef.current = Date.now();
     setPhase("running");
 
-    player.seekTo(0, true);
-    player.setVolume(100); // full player volume; system volume still applies
-    player.unMute();
-    player.playVideo();
+    // Main video: picture only, fully muted.
+    playVisual(visualIndexRef.current, { load: true });
+
+    // Background sound: YES DADDY only, full player volume, looped.
+    sound.seekTo(0, true);
+    sound.setVolume(100); // system volume still applies
+    sound.unMute();
+    sound.playVideo();
 
     if (navigator.vibrate) {
       navigator.vibrate([200, 100, 200, 100, 400]);
@@ -244,8 +359,14 @@ export default function Page() {
       className={`stage ${phase === "running" ? "is-running" : ""}`}
       onContextMenu={locked ? (e) => e.preventDefault() : undefined}
     >
+      {/* Main video (muted) fills the whole screen. */}
       <div className="video-wrap" aria-hidden={phase !== "running"}>
-        <div id="yt-player" />
+        <div id="yt-visual" />
+      </div>
+
+      {/* Sound-only player: hidden, never shown on the video. */}
+      <div className="sound-wrap" aria-hidden="true">
+        <div id="yt-sound" />
       </div>
 
       {phase !== "running" && (
@@ -256,29 +377,46 @@ export default function Page() {
             <span>DADDY!</span>
           </h1>
           <p className="lede">
-            The 6-second clip loops at full player volume in fullscreen.
-            Every button inside this page is blocked for the first{" "}
-            <strong>20 seconds</strong>.
+            A good video plays fullscreen with <strong>no sound</strong> —
+            in the background only the <strong>YES DADDY</strong> sound
+            loops at full volume. Buttons inside this page are blocked for
+            the first <strong>20 seconds</strong>.
           </p>
+
+          <p className="picker-label">Choose the video:</p>
+          <div className="visual-picker">
+            {VISUALS.map((item, index) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`visual-btn ${
+                  index === visualIndex ? "selected" : ""
+                }`}
+                onClick={() => chooseVisual(index)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
 
           <div className="choices">
             <button
               type="button"
               className="start-btn"
-              disabled={!playerReady}
+              disabled={!soundReady}
               onClick={() => start(20)}
             >
-              {playerReady ? "▶ 20 SECONDS" : "LOADING CLIP…"}
+              {soundReady ? "▶ 20 SECONDS" : "LOADING SOUND…"}
               <small>locked the whole time</small>
             </button>
             <button
               type="button"
               className="start-btn alt"
-              disabled={!playerReady}
+              disabled={!soundReady}
               onClick={() => start(60)}
             >
-              {playerReady ? "▶ 1 MINUTE" : "LOADING CLIP…"}
-              <small>clip loops 10 times · locked first 20s</small>
+              {soundReady ? "▶ 1 MINUTE" : "LOADING SOUND…"}
+              <small>sound loops 10 times · locked first 20s</small>
             </button>
           </div>
 
@@ -292,13 +430,17 @@ export default function Page() {
             the corner button for 3 seconds, or press Esc.
           </p>
           <p className="source">
-            Clip:{" "}
+            Video:{" "}
+            <a href={visual.url} target="_blank" rel="noreferrer">
+              {visual.title}
+            </a>{" "}
+            (muted) · Sound:{" "}
             <a
               href="https://www.youtube.com/watch?v=YBK3d1cfP-A"
               target="_blank"
               rel="noreferrer"
             >
-              yes daddy meme template || doja cat || copyright free meme
+              yes daddy meme template
             </a>
           </p>
         </section>
@@ -312,7 +454,6 @@ export default function Page() {
             onClick={(e) => e.preventDefault()}
             onTouchStart={(e) => e.preventDefault()}
           >
-            <div className="scream">YES DADDY!</div>
             {locked ? (
               <>
                 <div className="count">{lockLeft}</div>

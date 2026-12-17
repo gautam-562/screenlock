@@ -1,18 +1,31 @@
 # YES DADDY — 20 Second Lock
 
-A Next.js web app that loops the 6-second YouTube clip
+A Next.js web app where a good video plays fullscreen **muted**, and
+in the background only the 6-second
 ["yes daddy meme template || doja cat || copyright free meme"](https://www.youtube.com/watch?v=YBK3d1cfP-A)
-at full player volume in fullscreen.
+sound loops at full player volume.
 
 ## How it works
 
-- **20 SECONDS** — the clip loops for 20 seconds and every button/tap
+- Pick the main video on the front page:
+  - 🕵️ CID / ACP funny memes (default)
+  - 🕺 Michael Jackson dance compilation
+  - 🐱 Cat Boss dance
+  The chosen video is always muted. If a video cannot be embedded,
+  the app automatically tries the next one.
+- Nothing about YES DADDY is displayed on the video: no text, no
+  corner player. Only the sound plays in the background, and a small
+  countdown sits at the bottom.
+- **20 SECONDS** — the sound loops for 20 seconds and every button/tap
   inside the page is blocked the whole time.
-- **1 MINUTE** — the clip loops 10 times (60 seconds). Buttons inside
+- **1 MINUTE** — the sound loops 10 times (60 seconds). Buttons inside
   the page are blocked for the first 20 seconds, then a STOP button
-  appears while the sound keeps going.
+  appears while the video and sound keep going.
 - The screen is kept awake where the browser supports it, and phones
   that support vibration buzz at the start.
+
+To change the main video, edit the `VISUALS` list at the top of
+`app/page.js` and put any YouTube video ID there.
 
 ## What a web app cannot do
 
@@ -27,7 +40,7 @@ for safety, so no website can do them:
   user switching apps / closing the tab.
 
 Emergency stop while locked: hold the small corner button for
-3 seconds, or press Esc (leaving fullscreen stops the sound).
+3 seconds, or press Esc (leaving fullscreen stops everything).
 
 ## Run locally
 
@@ -46,4 +59,3 @@ Then open http://localhost:3000
    are needed; the defaults work.
 3. Deploy, then open the Vercel URL on any laptop or phone. Use
    "Add to Home Screen" on a phone to open it like an app.
-"# screenlock" 
